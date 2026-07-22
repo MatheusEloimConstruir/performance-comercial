@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Performance Comercial — Anual</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2"></script>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">
+      <img src="logo-icone.png" alt="AP Bebidas" class="brand-mark" />
+      <div class="brand-text">
+        <span class="brand-name">AP BEBIDAS</span>
+        <span class="brand-sub">Performance Comercial</span>
+      </div>
+    </div>
+    <nav class="tabs">
+      <a href="index.html">Diário</a>
+      <a href="mensal.html">Mensal</a>
+      <a href="anual.html" class="active">Anual</a>
+    </nav>
+  </div>
+  <h1>Visão Anual</h1>
+  <p class="subtitle">
+    <span class="live-badge"><span class="dot"></span>AO VIVO</span>
+    Ano de referência: <span id="ano-ref">—</span> · <span id="status">atualizando…</span>
+  </p>
+
+  <div class="grid" id="cards-total"></div>
+
+  <main class="tv">
+    <section>
+      <h2>Faturamento mês a mês — realizado, meta e ano anterior
+        <span id="aviso-ano-anterior" class="chip-aviso" style="display: none;">sem ano anterior p/ comparar</span>
+      </h2>
+      <div class="chart-wrap"><canvas id="chart-faturamento"></canvas></div>
+    </section>
+
+    <section>
+      <h2>Venda por classe de produto — mês a mês (empilhado)</h2>
+      <div class="chart-wrap"><canvas id="chart-categoria"></canvas></div>
+    </section>
+
+    <section>
+      <h2>Venda por faixa de cliente — mês a mês (empilhado)</h2>
+      <div class="chart-wrap"><canvas id="chart-faixa"></canvas></div>
+    </section>
+  </main>
+
+  <script src="dash.js"></script>
+  <script>
+    Chart.register(ChartDataLabels);
+
+    const API_URL = "/api/anual";
+    const REFRESH_MS = 10000;
+    const CATEGORICAL = ["--s1","--s2","--s3","--s4","--s5","--s6","--s7","--s8"];
+    const FAIXA_CORES = { "FAIXA 1": "--s1", "FAIXA 2": "--s2", "FAIXA 3": "--s3", "FAIXA 4": "--s6", "SEM FAIXA": "--baseline" };
+
+    // Mesmas 3 categorias prioritárias do negócio (ver PRIORITY_CATEGORIES no
+    // backend). Com dado real existem ~30 categorias de produto — sem isso o
+    // gráfico e a legenda viram confete ilegível.
+    const CATEGORIAS_PRIORITARIAS = ["WHISKY", "RUM", "ENERGETICO"];
+
+    function agruparCategoriaMeses(porCategoria) {
+      const grupo = { WHISKY: new Array(12).fill(0), RUM: new Array(12).fill(0), ENERGETICO: new Array(12).fill(0), OUTROS: new Array(12).fill(0) };
+      for (const [cat, valores] of Object.entries(porCategoria)) {
+        const chave = CATEGORIAS_PRIORITARIAS.includes(cat) ? cat : "OUTROS";
+        valores.forEach((v, i) => { grupo[chave][i] += v; });
+      }
+      return grupo;
+    }
+
+    let chartFaturamento = null;
+    let chartCategoria = null;
+    let chartFaixa = null;
+
+    function somaTotal(arr) {
+      return arr.reduce((a, b) => a + b, 0);
+    }
+
+    function renderCards(dados) {
+      const totalAtual = somaTotal(dados.faturamento_mensal.atual);
+      const totalMeta = somaTotal(dados.faturamento_mensal.meta);
+      const diff = totalAtual - totalMeta;
+      const bom = diff >= 0;
+      const temAnoAnterior = !!dados.faturamento_mensal.ano_anterior;
+
+      const container = document.getElementById("cards-total");
+      if (!container.dataset.built) {
+        container.innerHTML = `
+          <div class="kpi-card">
+            <div class="kpi-head">
+              <span class="kpi-icon">${icon("realizado")}</span>
+              <span class="kpi-label">Faturamento no ano</span>
+            </div>
+            <div class="kpi-body">
+              <span class="kpi-value" id="v-faturamento-ano">R$ 0</span>
+            </div>
+          </div>
+          <div class="kpi-card" id="card-meta-ano">
+            <div class="kpi-head">
+              <span class="kpi-icon">${icon("meta")}</span>
+              <span class="kpi-label">Meta no ano</span>
+            </div>
+            <div class="kpi-body">
+              <div>
+                <span class="kpi-value" id="v-meta-ano">R$ 0</span>
+                <div class="kpi-delta" id="delta-ano"></div>
+              </div>
+              <span class="ring" id="ring-ano"></span>
+            </div>
+          </div>
+          ${temAnoAnterior ? `
+          <div class="kpi-card">
+            <div class="kpi-head">
+              <span class="kpi-icon">${icon("calendario")}</span>
+              <span class="kpi-label">Faturamento ano anterior</span>
+            </div>
+            <div class="kpi-body">
+              <span class="kpi-value" id="v-ano-anterior">R$ 0</span>
+            </div>
+          </div>
+          <div class="kpi-card" id="card-yoy">
+            <div class="kpi-head">
+              <span class="kpi-icon">${icon("percentual")}</span>
+              <span class="kpi-label">Variação YoY</span>
+            </div>
+            <div class="kpi-body">
+              <span class="kpi-value" id="v-yoy">0%</span>
+            </div>
+          </div>` : ""}
+        `;
+        container.dataset.built = "1";
+      }
+
+      animateValue(document.getElementById("v-faturamento-ano"), totalAtual, fmtMoedaCompacta);
+      animateValue(document.getElementById("v-meta-ano"), totalMeta, fmtMoedaCompacta);
+
+      const deltaEl = document.getElementById("delta-ano");
+      deltaEl.textContent = (bom ? "+" : "") + fmtMoedaCompacta(diff) + " vs meta";
+      deltaEl.className = "kpi-delta " + (bom ? "good" : "critical");
+      document.getElementById("card-meta-ano").classList.toggle("critical", !bom);
+
+      const pct = totalMeta > 0 ? totalAtual / totalMeta : 0;
+      renderRing(document.getElementById("ring-ano"), pct, {
+        size: 66, stroke: 8,
+        color: bom ? cssVar("--good") : cssVar("--critical"),
+        label: fmtPct(pct),
+      });
+
+      if (temAnoAnterior) {
+        const totalAnterior = somaTotal(dados.faturamento_mensal.ano_anterior);
+        const variacao = totalAnterior > 0 ? ((totalAtual - totalAnterior) / totalAnterior) : 0;
+        animateValue(document.getElementById("v-ano-anterior"), totalAnterior, fmtMoedaCompacta);
+        const yoyEl = document.getElementById("v-yoy");
+        yoyEl.textContent = (variacao >= 0 ? "+" : "") + (variacao * 100).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + "%";
+        yoyEl.className = "kpi-value " + (variacao >= 0 ? "good" : "critical");
+        document.getElementById("card-yoy").classList.toggle("critical", variacao < 0);
+      }
+    }
+
+    function renderFaturamento(meses, faturamentoMensal) {
+      const corRealizado = cssVar("--s1");
+      const datasets = [
+        {
+          label: "Realizado",
+          data: faturamentoMensal.atual,
+          backgroundColor: verticalGradient(corRealizado, hexToRgba(corRealizado, 0.55)),
+          borderRadius: 3,
+          datalabels: {
+            display: (c) => (c.dataset.data[c.dataIndex] > 0 ? "auto" : false),
+            color: cssVar("--text-primary"),
+            font: { size: 13, weight: 700 },
+            anchor: "end",
+            align: "top",
+            formatter: (v) => fmtMoedaCompacta(v),
+          },
+        },
+        {
+          label: "Meta",
+          data: faturamentoMensal.meta,
+          backgroundColor: cssVar("--baseline"),
+          borderRadius: 3,
+          datalabels: {
+            display: (c) => (c.dataset.data[c.dataIndex] > 0 ? "auto" : false),
+            color: cssVar("--text-muted"),
+            font: { size: 11, weight: 600 },
+            anchor: "end",
+            align: "top",
+            formatter: (v) => fmtMoedaCompacta(v),
+          },
+        },
+      ];
+      if (faturamentoMensal.ano_anterior) {
+        datasets.push({
+          label: "Ano anterior",
+          data: faturamentoMensal.ano_anterior,
+          backgroundColor: cssVar("--s6"),
+          borderRadius: 3,
+          datalabels: {
+            display: (c) => (c.dataset.data[c.dataIndex] > 0 ? "auto" : false),
+            color: cssVar("--text-muted"),
+            font: { size: 11, weight: 600 },
+            anchor: "end",
+            align: "top",
+            formatter: (v) => fmtMoedaCompacta(v),
+          },
+        });
+        document.getElementById("aviso-ano-anterior").style.display = "none";
+      } else {
+        document.getElementById("aviso-ano-anterior").style.display = "inline-flex";
+      }
+
+      if (chartFaturamento) {
+        chartFaturamento.data.labels = meses;
+        chartFaturamento.data.datasets = datasets;
+        chartFaturamento.update();
+        return;
+      }
+
+      const ctx = document.getElementById("chart-faturamento").getContext("2d");
+      chartFaturamento = new Chart(ctx, {
+        type: "bar",
+        data: { labels: meses, datasets },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          layout: { padding: { top: 14, right: 28 } },
+          animation: { duration: 700, easing: "easeOutCubic" },
+          plugins: {
+            legend: { labels: { color: cssVar("--text-secondary"), font: { size: 12 }, boxWidth: 12, boxHeight: 12, padding: 8 } },
+          },
+          scales: {
+            x: { grid: { display: false }, ticks: { color: cssVar("--text-muted"), font: { size: 12 } } },
+            y: { grid: { color: cssVar("--gridline") }, ticks: { color: cssVar("--text-muted"), font: { size: 12 }, callback: fmtMoedaCompacta } },
+          },
+        },
+      });
+    }
+
+    function renderStackedChart(canvasEl, chartRefSetter, chartRefGetter, meses, porGrupo, coresPorLabel, mostrarTotal) {
+      const labels = Object.keys(porGrupo);
+      const datasets = labels.map((label, i) => ({
+        label,
+        data: porGrupo[label],
+        backgroundColor: coresPorLabel ? cssVar(coresPorLabel[label] || CATEGORICAL[i % CATEGORICAL.length]) : cssVar(CATEGORICAL[i % CATEGORICAL.length]),
+        datalabels: {
+          display: (c) => (c.dataset.data[c.dataIndex] > 0 ? "auto" : false),
+          color: "#0b0b0a",
+          font: { size: 10.5, weight: 700 },
+          formatter: (v) => fmtMoedaCompacta(v),
+        },
+      }));
+
+      if (mostrarTotal) {
+        const totais = meses.map((_, mesIdx) => labels.reduce((soma, l) => soma + (porGrupo[l][mesIdx] || 0), 0));
+        datasets.push({
+          label: "Total",
+          data: totais.map(() => 0),
+          backgroundColor: "transparent",
+          datalabels: {
+            color: cssVar("--text-primary"),
+            font: { size: 13, weight: 700 },
+            anchor: "end",
+            align: "top",
+            formatter: (_, ctx) => fmtMoedaCompacta(totais[ctx.dataIndex]),
+          },
+        });
+      }
+
+      const existing = chartRefGetter();
+      if (existing) {
+        existing.data.labels = meses;
+        existing.data.datasets = datasets;
+        existing.update();
+        return existing;
+      }
+
+      const ctx = canvasEl.getContext("2d");
+      const chart = new Chart(ctx, {
+        type: "bar",
+        data: { labels: meses, datasets },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          layout: { padding: { top: mostrarTotal ? 16 : 10, right: 20 } },
+          animation: { duration: 700, easing: "easeOutCubic" },
+          plugins: {
+            legend: { labels: { color: cssVar("--text-secondary"), font: { size: 12 }, boxWidth: 12, boxHeight: 12, padding: 8, filter: (item) => item.text !== "Total" } },
+          },
+          scales: {
+            x: { stacked: true, grid: { display: false }, ticks: { color: cssVar("--text-muted"), font: { size: 12 } } },
+            y: { stacked: true, grid: { color: cssVar("--gridline") }, ticks: { color: cssVar("--text-muted"), font: { size: 12 }, callback: fmtMoedaCompacta } },
+          },
+        },
+      });
+      chartRefSetter(chart);
+      return chart;
+    }
+
+    async function atualizar() {
+      try {
+        document.getElementById("status").textContent = "atualizando…";
+        const resp = await fetch(API_URL);
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        const dados = await resp.json();
+
+        document.getElementById("ano-ref").textContent = dados.ano;
+        renderCards(dados);
+        renderFaturamento(dados.meses, dados.faturamento_mensal);
+        chartCategoria = renderStackedChart(
+          document.getElementById("chart-categoria"),
+          (c) => chartCategoria = c, () => chartCategoria,
+          dados.meses, agruparCategoriaMeses(dados.venda_por_categoria_mensal), null, true
+        );
+        chartFaixa = renderStackedChart(
+          document.getElementById("chart-faixa"),
+          (c) => chartFaixa = c, () => chartFaixa,
+          dados.meses, dados.venda_por_faixa_mensal, FAIXA_CORES, false
+        );
+
+        document.getElementById("status").textContent =
+          "atualizado às " + new Date().toLocaleTimeString("pt-BR");
+      } catch (err) {
+        document.getElementById("status").textContent = "erro ao atualizar: " + err.message;
+      }
+    }
+
+    atualizar();
+    setInterval(atualizar, REFRESH_MS);
+  </script>
+</body>
+</html>

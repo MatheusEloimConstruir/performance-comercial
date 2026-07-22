@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Performance Comercial — Mensal</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2"></script>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">
+      <img src="logo-icone.png" alt="AP Bebidas" class="brand-mark" />
+      <div class="brand-text">
+        <span class="brand-name">AP BEBIDAS</span>
+        <span class="brand-sub">Performance Comercial</span>
+      </div>
+    </div>
+    <nav class="tabs">
+      <a href="index.html">Diário</a>
+      <a href="mensal.html" class="active">Mensal</a>
+      <a href="anual.html">Anual</a>
+    </nav>
+  </div>
+  <h1>Visão Mensal</h1>
+  <p class="subtitle">
+    <span class="live-badge"><span class="dot"></span>AO VIVO</span>
+    Mês de referência: <span id="mes-ref">—</span> · <span id="status">atualizando…</span>
+  </p>
+
+  <main class="tv duas-colunas">
+    <div>
+      <section>
+        <h2>Cobertura — evolução diária</h2>
+        <div class="chart-wrap"><canvas id="chart-cobertura"></canvas></div>
+      </section>
+      <section>
+        <h2>Faturamento — evolução diária</h2>
+        <div class="chart-wrap"><canvas id="chart-faturamento"></canvas></div>
+      </section>
+      <section>
+        <h2>Venda por classe — evolução diária</h2>
+        <div class="chart-wrap"><canvas id="chart-classe"></canvas></div>
+      </section>
+    </div>
+
+    <div>
+      <section style="flex: none;">
+        <h2>Meta &times; Realizado</h2>
+        <div class="grid" id="cards-total" style="grid-template-columns: 1fr;"></div>
+      </section>
+      <section>
+        <h2>Por supervisor</h2>
+        <div class="table-scroll">
+          <table id="tabela-supervisores">
+            <thead>
+              <tr><th>Supervisor</th><th>Meta</th><th>Realizado</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="dash.js"></script>
+  <script>
+    Chart.register(ChartDataLabels);
+
+    const API_URL = "/api/mensal";
+    const REFRESH_MS = 10000;
+    const CATEGORICAL = ["--s1","--s2","--s3","--s4","--s5","--s6","--s7","--s8"];
+
+    // Mesmas 3 categorias prioritárias do negócio (ver PRIORITY_CATEGORIES no
+    // backend). Com dado real existem ~30 categorias de produto — sem isso o
+    // gráfico e a legenda viram confete ilegível.
+    const CATEGORIAS_PRIORITARIAS = ["WHISKY", "RUM", "ENERGETICO"];
+
+    function agruparPorClasseDias(porClasse, numDias) {
+      const grupo = {
+        WHISKY: new Array(numDias).fill(0),
+        RUM: new Array(numDias).fill(0),
+        ENERGETICO: new Array(numDias).fill(0),
+        OUTROS: new Array(numDias).fill(0),
+      };
+      for (const [cat, valores] of Object.entries(porClasse)) {
+        const chave = CATEGORIAS_PRIORITARIAS.includes(cat) ? cat : "OUTROS";
+        valores.forEach((v, i) => { grupo[chave][i] += v; });
+      }
+      return grupo;
+    }
+
+    let chartCobertura = null;
+    let chartFaturamento = null;
+    let chartClasse = null;
+
+    function baseScales(yTickFmt) {
+      return {
+        x: { grid: { display: false }, ticks: { color: cssVar("--text-muted"), font: { size: 12 }, maxRotation: 0, autoSkip: true, autoSkipPadding: 12 } },
+        y: {
+          grid: { color: cssVar("--gridline") },
+          ticks: { color: cssVar("--text-muted"), font: { size: 13 }, callback: yTickFmt },
+        },
+      };
+    }
+
+    function renderCobertura(dias, valores) {
+      if (chartCobertura) {
+        chartCobertura.data.labels = dias;
+        chartCobertura.data.datasets[0].data = valores;
+        chartCobertura.update();
+        return;
+      }
+      const corLinha = cssVar("--s1");
+      const ctx = document.getElementById("chart-cobertura").getContext("2d");
+      chartCobertura = new Chart(ctx, {
+        type: "line",
+        data: {
+          labels: dias,
+          datasets: [{
+            label: "Cobertura",
+            data: valores,
+            borderColor: corLinha,
+            backgroundColor: verticalGradient(hexToRgba(corLinha, 0.38), hexToRgba(corLinha, 0.02)),
+            fill: true,
+            tension: 0.25,
+            borderWidth: 3,
+            pointRadius: (c) => (c.dataIndex === c.dataset.data.length - 1 ? 7 : 2),
+            pointBackgroundColor: corLinha,
+            pointBorderColor: cssVar("--bg-1"),
+            pointBorderWidth: 2,
+          }],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          layout: { padding: { top: 24, right: 64 } },
+          animation: { duration: 700, easing: "easeOutCubic" },
+          plugins: {
+            legend: { display: false },
+            datalabels: {
+              display: (c) => (c.dataset.data[c.dataIndex] > 0 || c.dataIndex === c.dataset.data.length - 1) ? "auto" : false,
+              color: (c) => (c.dataIndex === c.dataset.data.length - 1 ? cssVar("--text-primary") : cssVar("--text-secondary")),
+              font: (c) => (c.dataIndex === c.dataset.data.length - 1 ? { size: 15, weight: 700 } : { size: 11, weight: 600 }),
+              anchor: "end",
+              align: "top",
+              offset: 4,
+              formatter: (v, c) => (c.dataIndex === c.dataset.data.length - 1 ? "hoje: " + v : String(v)),
+            },
+          },
+          scales: baseScales((v) => v),
+        },
+      });
+    }
+
+    function renderFaturamento(dias, valores) {
+      if (chartFaturamento) {
+        chartFaturamento.data.labels = dias;
+        chartFaturamento.data.datasets[0].data = valores;
+        chartFaturamento.update();
+        return;
+      }
+      const cor = cssVar("--s2");
+      const ctx = document.getElementById("chart-faturamento").getContext("2d");
+      chartFaturamento = new Chart(ctx, {
+        type: "bar",
+        data: {
+          labels: dias,
+          datasets: [{
+            label: "Faturamento",
+            data: valores,
+            backgroundColor: (c) => (c.dataIndex === c.dataset.data.length - 1 ? cor : hexToRgba(cor, 0.45)),
+            borderRadius: 3,
+          }],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          layout: { padding: { top: 24, right: 64 } },
+          animation: { duration: 700, easing: "easeOutCubic" },
+          plugins: {
+            legend: { display: false },
+            datalabels: {
+              display: (c) => (c.dataset.data[c.dataIndex] > 0 || c.dataIndex === c.dataset.data.length - 1) ? "auto" : false,
+              color: (c) => (c.dataIndex === c.dataset.data.length - 1 ? cssVar("--text-primary") : cssVar("--text-secondary")),
+              font: (c) => (c.dataIndex === c.dataset.data.length - 1 ? { size: 15, weight: 700 } : { size: 10.5, weight: 600 }),
+              anchor: "end",
+              align: "top",
+              offset: 4,
+              formatter: (v, c) => (c.dataIndex === c.dataset.data.length - 1 ? "hoje: " + fmtMoedaCompacta(v) : fmtMoedaCompacta(v)),
+            },
+          },
+          scales: baseScales(fmtMoedaCompacta),
+        },
+      });
+    }
+
+    function renderClasse(dias, porClasseBruto) {
+      const porClasse = agruparPorClasseDias(porClasseBruto, dias.length);
+      const categorias = ["WHISKY", "RUM", "ENERGETICO", "OUTROS"];
+      const datasets = categorias.map((cat, i) => ({
+        label: cat,
+        data: porClasse[cat],
+        backgroundColor: cssVar(CATEGORICAL[i % CATEGORICAL.length]),
+        datalabels: {
+          display: (c) => (c.dataset.data[c.dataIndex] > 0 ? "auto" : false),
+          color: "#0b0b0a",
+          font: { size: 10, weight: 700 },
+          formatter: (v) => fmtMoedaCompacta(v),
+        },
+      }));
+      if (chartClasse) {
+        chartClasse.data.labels = dias;
+        chartClasse.data.datasets = datasets;
+        chartClasse.update();
+        return;
+      }
+      const ctx = document.getElementById("chart-classe").getContext("2d");
+      chartClasse = new Chart(ctx, {
+        type: "bar",
+        data: { labels: dias, datasets },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          layout: { padding: { top: 16 } },
+          animation: { duration: 700, easing: "easeOutCubic" },
+          plugins: {
+            legend: { labels: { color: cssVar("--text-secondary"), font: { size: 13 }, boxWidth: 14, boxHeight: 14 } },
+          },
+          scales: {
+            x: { grid: { display: false }, ticks: { color: cssVar("--text-muted"), font: { size: 12 }, maxRotation: 0, autoSkip: true, autoSkipPadding: 12 } },
+            y: {
+              stacked: true,
+              grid: { color: cssVar("--gridline") },
+              ticks: { color: cssVar("--text-muted"), font: { size: 13 }, callback: fmtMoedaCompacta },
+            },
+          },
+        },
+      });
+    }
+
+    function renderCardsTotal(total) {
+      const container = document.getElementById("cards-total");
+      if (!container.dataset.built) {
+        container.innerHTML = `
+          <div class="kpi-card" id="card-meta-mensal">
+            <div class="kpi-head">
+              <span class="kpi-icon">${icon("meta")}</span>
+              <span class="kpi-label">Meta &times; Realizado</span>
+            </div>
+            <div class="kpi-body">
+              <div>
+                <span class="kpi-value" id="v-realizado-mensal">R$ 0</span>
+                <div class="kpi-delta" id="delta-mensal"></div>
+              </div>
+              <span class="ring" id="ring-mensal"></span>
+            </div>
+          </div>
+        `;
+        container.dataset.built = "1";
+      }
+
+      animateValue(document.getElementById("v-realizado-mensal"), total.realizado_mensal, fmtMoedaCompacta);
+
+      const diff = total.realizado_mensal - total.meta_mensal;
+      const bom = diff >= 0;
+      const deltaEl = document.getElementById("delta-mensal");
+      deltaEl.textContent = "meta: " + fmtMoedaCompacta(total.meta_mensal) + " · " + (bom ? "+" : "") + fmtMoedaCompacta(diff);
+      deltaEl.className = "kpi-delta " + (bom ? "good" : "critical");
+      document.getElementById("card-meta-mensal").classList.toggle("critical", !bom);
+
+      const pct = total.meta_mensal > 0 ? total.realizado_mensal / total.meta_mensal : 0;
+      renderRing(document.getElementById("ring-mensal"), pct, {
+        size: 66, stroke: 8,
+        color: bom ? cssVar("--good") : cssVar("--critical"),
+        label: fmtPct(pct),
+      });
+    }
+
+    function renderTabelaSupervisores(porSupervisor) {
+      const tbody = document.querySelector("#tabela-supervisores tbody");
+      tbody.innerHTML = porSupervisor.map(s => `
+        <tr>
+          <td>${s.supervisor}</td>
+          <td>${fmtMoedaCompacta(s.meta_mensal)}</td>
+          <td>${fmtMoedaCompacta(s.realizado_mensal)}</td>
+        </tr>
+      `).join("");
+    }
+
+    async function atualizar() {
+      try {
+        document.getElementById("status").textContent = "atualizando…";
+        const resp = await fetch(API_URL);
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        const dados = await resp.json();
+
+        document.getElementById("mes-ref").textContent = `${dados.mes}/${dados.ano}`;
+        renderCobertura(dados.dias, dados.evolucao.cobertura);
+        renderFaturamento(dados.dias, dados.evolucao.faturamento);
+        renderClasse(dados.dias, dados.evolucao.venda_por_classe);
+        renderCardsTotal(dados.total_geral);
+        renderTabelaSupervisores(dados.por_supervisor);
+
+        document.getElementById("status").textContent =
+          "atualizado às " + new Date().toLocaleTimeString("pt-BR");
+      } catch (err) {
+        document.getElementById("status").textContent = "erro ao atualizar: " + err.message;
+      }
+    }
+
+    atualizar();
+    setInterval(atualizar, REFRESH_MS);
+  </script>
+</body>
+</html>

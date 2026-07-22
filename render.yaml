@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: performance-comercial
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app
+    envVars:
+      # sync: false = o valor NÃO fica salvo neste arquivo nem no
+      # repositório. O Render pede pra você digitar cada um direto no
+      # painel dele na hora do deploy (ou depois, em Environment).
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        value: "1521"
+      - key: DB_SERVICE_NAME
+        sync: false
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_SCHEMA
+        sync: false
+      - key: CACHE_TTL_SECONDS
+        value: "300"

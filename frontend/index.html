@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Performance Comercial — Diário</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2"></script>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">
+      <img src="logo-icone.png" alt="AP Bebidas" class="brand-mark" />
+      <div class="brand-text">
+        <span class="brand-name">AP BEBIDAS</span>
+        <span class="brand-sub">Performance Comercial</span>
+      </div>
+    </div>
+    <nav class="tabs">
+      <a href="index.html" class="active">Diário</a>
+      <a href="mensal.html">Mensal</a>
+      <a href="anual.html">Anual</a>
+    </nav>
+  </div>
+  <h1>Visão Diária</h1>
+  <p class="subtitle">
+    <span class="live-badge"><span class="dot"></span>AO VIVO</span>
+    Data de referência: <span id="data-ref">—</span> · <span id="status">atualizando…</span>
+  </p>
+
+  <div class="grid" id="cards-total"></div>
+
+  <main class="tv duas-colunas">
+    <div>
+      <section>
+        <h2>% de faturamento por classe de produto — por equipe</h2>
+        <div class="chart-wrap"><canvas id="chart-categoria"></canvas></div>
+      </section>
+    </div>
+    <div>
+      <section>
+        <h2>Por equipe</h2>
+        <div class="table-scroll">
+          <table id="tabela-equipes">
+            <thead>
+              <tr>
+                <th>Supervisor</th>
+                <th>Carteira</th>
+                <th>Cobertura</th>
+                <th>Meta</th>
+                <th>Realizado</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="dash.js"></script>
+  <script>
+    Chart.register(ChartDataLabels);
+
+    const API_URL = "/api/diario";
+    const REFRESH_MS = 10000;
+    const CATEGORICAL = ["--s1","--s2","--s3","--s4","--s5","--s6","--s7","--s8"];
+
+    let chartCategoria = null;
+
+    // As mesmas 3 categorias que a empresa já trata como prioritárias
+    // (ver PRIORITY_CATEGORIES no backend) — com dado real existem ~30
+    // categorias de produto, então agrupamos o resto em "OUTROS" pra o
+    // gráfico continuar legível.
+    const CATEGORIAS_PRIORITARIAS = ["WHISKY", "RUM", "ENERGETICO"];
+
+    function agruparCategorias(categorias) {
+      const grupo = { WHISKY: 0, RUM: 0, ENERGETICO: 0, OUTROS: 0 };
+      for (const [cat, valor] of Object.entries(categorias)) {
+        const chave = CATEGORIAS_PRIORITARIAS.includes(cat) ? cat : "OUTROS";
+        grupo[chave] += valor;
+      }
+      return grupo;
+    }
+
+    function renderCards(total) {
+      const container = document.getElementById("cards-total");
+      if (!container.dataset.built) {
+        container.innerHTML = `
+          <div class="kpi-card">
+            <div class="kpi-head">
+              <span class="kpi-icon">${icon("carteira")}</span>
+              <span class="kpi-label">Carteira do dia</span>
+            </div>
+            <div class="kpi-body">
+              <span class="kpi-value" id="v-carteira">0</span>
+            </div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-head">
+              <span class="kpi-icon">${icon("cobertura")}</span>
+              <span class="kpi-label">Cobertura do dia</span>
+            </div>
+            <div class="kpi-body">
+              <span class="kpi-value" id="v-cobertura">0</span>
+              <span class="ring" id="ring-cobertura"></span>
+            </div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-head">
+              <span class="kpi-icon">${icon("meta")}</span>
+              <span class="kpi-label">Meta de faturamento</span>
+            </div>
+            <div class="kpi-body">
+              <span class="kpi-value" id="v-meta">R$ 0</span>
+            </div>
+          </div>
+          <div class="kpi-card" id="card-realizado">
+            <div class="kpi-head">
+              <span class="kpi-icon">${icon("realizado")}</span>
+              <span class="kpi-label">Realizado</span>
+            </div>
+            <div class="kpi-body">
+              <div>
+                <span class="kpi-value" id="v-realizado">R$ 0</span>
+                <div class="kpi-delta" id="delta-realizado"></div>
+              </div>
+              <span class="ring" id="ring-realizado"></span>
+            </div>
+          </div>
+        `;
+        container.dataset.built = "1";
+      }
+
+      animateValue(document.getElementById("v-carteira"), total.carteira_dia, (v) => Math.round(v).toLocaleString("pt-BR"));
+      animateValue(document.getElementById("v-cobertura"), total.cobertura_dia, (v) => Math.round(v).toLocaleString("pt-BR"));
+      renderRing(document.getElementById("ring-cobertura"), total.cobertura_pct, { size: 60, stroke: 7, color: cssVar("--accent-1") });
+
+      animateValue(document.getElementById("v-meta"), total.meta_faturamento_dia, fmtMoedaCompacta);
+      animateValue(document.getElementById("v-realizado"), total.realizado_faturamento_dia, fmtMoedaCompacta);
+
+      const diff = total.realizado_faturamento_dia - total.meta_faturamento_dia;
+      const bom = diff >= 0;
+      const deltaEl = document.getElementById("delta-realizado");
+      deltaEl.textContent = (bom ? "+" : "") + fmtMoedaCompacta(diff) + " vs meta";
+      deltaEl.className = "kpi-delta " + (bom ? "good" : "critical");
+      document.getElementById("card-realizado").classList.toggle("critical", !bom);
+
+      const pctMeta = total.meta_faturamento_dia > 0 ? total.realizado_faturamento_dia / total.meta_faturamento_dia : 0;
+      renderRing(document.getElementById("ring-realizado"), pctMeta, {
+        size: 60, stroke: 7,
+        color: bom ? cssVar("--good") : cssVar("--critical"),
+        label: fmtPct(pctMeta),
+      });
+    }
+
+    function renderTabela(equipes) {
+      const tbody = document.querySelector("#tabela-equipes tbody");
+      tbody.innerHTML = equipes.map(e => `
+        <tr>
+          <td>${e.supervisor}</td>
+          <td>${e.carteira_dia}</td>
+          <td>${e.cobertura_dia} <span style="color:var(--text-muted)">(${fmtPct(e.cobertura_pct)})</span></td>
+          <td>${fmtMoedaCompacta(e.meta_faturamento_dia)}</td>
+          <td>${fmtMoedaCompacta(e.realizado_faturamento_dia)}</td>
+        </tr>
+      `).join("");
+    }
+
+    function renderChartCategoriaPorEquipe(equipesAtivas, totalGeral) {
+      const linhas = [
+        ...equipesAtivas.map(e => ({ label: e.supervisor, categorias: agruparCategorias(e.faturamento_por_categoria) })),
+        { label: "Total Geral", categorias: agruparCategorias(totalGeral.faturamento_por_categoria) },
+      ];
+
+      const categorias = ["WHISKY", "RUM", "ENERGETICO", "OUTROS"];
+      const rowLabels = linhas.map(l => l.label);
+      const rowValoresAbs = linhas.map(l => l.categorias);
+
+      const datasets = categorias.map((cat, i) => ({
+        label: cat,
+        data: rowValoresAbs.map(valores => {
+          const total = Object.values(valores).reduce((a, b) => a + b, 0);
+          return total > 0 ? (valores[cat] || 0) / total * 100 : 0;
+        }),
+        valoresAbs: rowValoresAbs.map(valores => valores[cat] || 0),
+        backgroundColor: cssVar(CATEGORICAL[i % CATEGORICAL.length]),
+        borderRadius: 3,
+      }));
+
+      if (chartCategoria) {
+        chartCategoria.data.labels = rowLabels;
+        chartCategoria.data.datasets = datasets;
+        chartCategoria.update();
+        return;
+      }
+
+      const ctx = document.getElementById("chart-categoria").getContext("2d");
+      chartCategoria = new Chart(ctx, {
+        type: "bar",
+        data: { labels: rowLabels, datasets },
+        options: {
+          indexAxis: "y",
+          responsive: true,
+          maintainAspectRatio: false,
+          layout: { padding: { top: 6 } },
+          animation: { duration: 700, easing: "easeOutCubic" },
+          plugins: {
+            legend: { labels: { color: cssVar("--text-secondary"), font: { size: 14 }, boxWidth: 16, boxHeight: 16 } },
+            tooltip: {
+              callbacks: {
+                label: (ctx) => {
+                  const abs = ctx.dataset.valoresAbs[ctx.dataIndex];
+                  return `${ctx.dataset.label}: ${ctx.parsed.x.toFixed(1)}% (${fmtMoeda(abs)})`;
+                },
+              },
+            },
+            datalabels: {
+              color: "#0b0b0a",
+              font: { size: 14, weight: 700 },
+              formatter: (value) => (value >= 8 ? value.toFixed(0) + "%" : ""),
+            },
+          },
+          scales: {
+            x: {
+              stacked: true,
+              min: 0,
+              max: 100,
+              grid: { color: cssVar("--gridline") },
+              ticks: { color: cssVar("--text-muted"), font: { size: 14 }, callback: (v) => v + "%" },
+            },
+            y: {
+              stacked: true,
+              grid: { display: false },
+              ticks: { color: cssVar("--text-primary"), font: { size: 16, weight: 600 } },
+            },
+          },
+        },
+      });
+    }
+
+    async function atualizar() {
+      try {
+        document.getElementById("status").textContent = "atualizando…";
+        const resp = await fetch(API_URL);
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        const dados = await resp.json();
+
+        // Times sem carteira hoje (contas de sistema, supervisores inativos etc.)
+        // não aparecem — só poluem o gráfico e a tabela sem informação real.
+        const equipesAtivas = dados.equipes
+          .filter(e => e.carteira_dia > 0)
+          .sort((a, b) => b.realizado_faturamento_dia - a.realizado_faturamento_dia);
+
+        // No gráfico de %, equipe com R$ 0 no dia vira barra invisível (0% de
+        // nada) — só atrapalha. Na tabela isso continua aparecendo, porque ali
+        // "vendeu zero hoje" é informação útil.
+        const equipesComVenda = equipesAtivas.filter(e => e.realizado_faturamento_dia > 0);
+
+        document.getElementById("data-ref").textContent = dados.data;
+        renderCards(dados.total_geral);
+        renderTabela(equipesAtivas);
+        renderChartCategoriaPorEquipe(equipesComVenda, dados.total_geral);
+
+        document.getElementById("status").textContent =
+          "atualizado às " + new Date().toLocaleTimeString("pt-BR");
+      } catch (err) {
+        document.getElementById("status").textContent = "erro ao atualizar: " + err.message;
+      }
+    }
+
+    atualizar();
+    setInterval(atualizar, REFRESH_MS);
+  </script>
+</body>
+</html>
