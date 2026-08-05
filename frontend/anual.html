@@ -148,7 +148,7 @@
       renderRing(document.getElementById("ring-ano"), pct, {
         size: 66, stroke: 8,
         color: bom ? cssVar("--good") : cssVar("--critical"),
-        label: fmtPct(pct),
+        label: fmtPctOuMultiplo(pct),
       });
 
       if (temAnoAnterior) {
@@ -314,7 +314,7 @@
         chartCategoria = renderStackedChart(
           document.getElementById("chart-categoria"),
           (c) => chartCategoria = c, () => chartCategoria,
-          dados.meses, agruparCategoriaMeses(dados.venda_por_categoria_mensal), null, true
+          dados.meses, agruparCategoriaMeses(dados.venda_por_categoria_mensal), CATEGORIA_CORES, true
         );
         chartFaixa = renderStackedChart(
           document.getElementById("chart-faixa"),

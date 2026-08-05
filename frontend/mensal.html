@@ -202,7 +202,7 @@
       const datasets = categorias.map((cat, i) => ({
         label: cat,
         data: porClasse[cat],
-        backgroundColor: cssVar(CATEGORICAL[i % CATEGORICAL.length]),
+        backgroundColor: cssVar(CATEGORIA_CORES[cat]),
         datalabels: {
           display: (c) => (c.dataset.data[c.dataIndex] > 0 ? "auto" : false),
           color: "#0b0b0a",
@@ -229,7 +229,7 @@
             legend: { labels: { color: cssVar("--text-secondary"), font: { size: 13 }, boxWidth: 14, boxHeight: 14 } },
           },
           scales: {
-            x: { grid: { display: false }, ticks: { color: cssVar("--text-muted"), font: { size: 12 }, maxRotation: 0, autoSkip: true, autoSkipPadding: 12 } },
+            x: { stacked: true, grid: { display: false }, ticks: { color: cssVar("--text-muted"), font: { size: 12 }, maxRotation: 0, autoSkip: true, autoSkipPadding: 12 } },
             y: {
               stacked: true,
               grid: { color: cssVar("--gridline") },
@@ -274,19 +274,21 @@
       renderRing(document.getElementById("ring-mensal"), pct, {
         size: 66, stroke: 8,
         color: bom ? cssVar("--good") : cssVar("--critical"),
-        label: fmtPct(pct),
+        label: fmtPctOuMultiplo(pct),
       });
     }
 
     function renderTabelaSupervisores(porSupervisor) {
       const tbody = document.querySelector("#tabela-supervisores tbody");
-      tbody.innerHTML = porSupervisor.map(s => `
+      const container = document.querySelector("#tabela-supervisores").closest(".table-scroll");
+      const linhasHtml = porSupervisor.map(s => `
         <tr>
           <td>${s.supervisor}</td>
           <td>${fmtMoedaCompacta(s.meta_mensal)}</td>
           <td>${fmtMoedaCompacta(s.realizado_mensal)}</td>
         </tr>
       `).join("");
+      ativarScrollAutomatico(container, tbody, linhasHtml);
     }
 
     async function atualizar() {

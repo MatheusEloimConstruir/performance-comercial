@@ -389,12 +389,6 @@ def get_diario(data):
     }
 
 
-def get_meses_disponiveis():
-    dados = get_dados()
-    meses = sorted(set(zip(dados["metas"]["DATA"].dt.year, dados["metas"]["DATA"].dt.month)))
-    return [{"ano": a, "mes": m} for a, m in meses]
-
-
 def get_mensal(ano, mes):
     dados = get_dados()
     vendas = dados["vendas"]

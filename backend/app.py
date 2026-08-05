@@ -8,7 +8,6 @@ from data_source import (
     get_diario,
     get_data_mais_recente,
     get_mensal,
-    get_meses_disponiveis,
     get_anual,
     get_anos_disponiveis,
 )
@@ -42,8 +41,11 @@ def mensal():
     if ano_param and mes_param:
         ano, mes = int(ano_param), int(mes_param)
     else:
-        ultimo = get_meses_disponiveis()[-1]
-        ano, mes = ultimo["ano"], ultimo["mes"]
+        # Mês do dia mais recente com venda de verdade — não o mês mais
+        # recente que só tem meta cadastrada (meta pode já cobrir meses
+        # futuros que ainda não aconteceram nas vendas).
+        data_recente = get_data_mais_recente()
+        ano, mes = data_recente.year, data_recente.month
     return jsonify(get_mensal(ano, mes))
 
 

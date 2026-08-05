@@ -22,6 +22,15 @@ function fmtPct(v) {
   return (v * 100).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + "%";
 }
 
+// Pra anéis de "% da meta atingida": acima de 200% mostra como múltiplo
+// ("64x") em vez de um percentual gigante ("6433%") — mais legível, e evita
+// o visual quebrado enquanto Meta ainda vem de uma fonte com escala diferente
+// do Realizado (ex.: mock local vs. Oracle real).
+function fmtPctOuMultiplo(v) {
+  if (v >= 2) return Math.round(v) + "x";
+  return fmtPct(v);
+}
+
 // Anima o texto de um elemento do valor anterior (guardado em data-raw) até `to`,
 // usando ease-out cúbico. `formatter` recebe o valor numérico interpolado.
 //
@@ -90,6 +99,53 @@ const ICON_PATHS = {
 function icon(name) {
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON_PATHS[name] || ""}</svg>`;
 }
+
+// Faz a tabela dentro de `container` (o .table-scroll) rolar sozinha, em loop
+// contínuo e sem "pulo" visível — dobra as linhas e volta pro início exatamente
+// na metade. Só ativa quando o conteúdo realmente não cabe no espaço; senão
+// fica parado (comportamento normal). Pensado pra TV, onde ninguém rola manualmente.
+//
+// Chame de novo a cada atualização de dados, passando o HTML novo das linhas
+// (uma cópia só) — a função cuida de cancelar o loop anterior e decidir se
+// precisa dobrar o conteúdo de novo.
+function ativarScrollAutomatico(container, tbody, linhasHtml, pxPorSegundo) {
+  pxPorSegundo = pxPorSegundo || 36;
+
+  if (container._pararScrollAutomatico) {
+    container._pararScrollAutomatico();
+    container._pararScrollAutomatico = null;
+  }
+
+  tbody.innerHTML = linhasHtml;
+  container.scrollTop = 0;
+  const alturaUmaCopia = tbody.scrollHeight;
+  const cabeSemRolar = alturaUmaCopia <= container.clientHeight + 1;
+  if (cabeSemRolar) return;
+
+  tbody.innerHTML = linhasHtml + linhasHtml;
+
+  let cancelado = false;
+  let ultimoTs = null;
+  function passo(ts) {
+    if (cancelado) return;
+    if (ultimoTs !== null) {
+      const dt = (ts - ultimoTs) / 1000;
+      container.scrollTop += pxPorSegundo * dt;
+      if (container.scrollTop >= alturaUmaCopia) {
+        container.scrollTop -= alturaUmaCopia;
+      }
+    }
+    ultimoTs = ts;
+    requestAnimationFrame(passo);
+  }
+  requestAnimationFrame(passo);
+  container._pararScrollAutomatico = () => { cancelado = true; };
+}
+
+// Cores fixas pras 4 categorias de produto (as 3 prioritárias + "Outros").
+// Evita usar duas cores esverdeadas (--s2 e --s4) lado a lado, que ficavam
+// parecidas demais num gráfico pequeno. "Outros" fica cinza neutro de propósito.
+const CATEGORIA_CORES = { WHISKY: "--s1", RUM: "--s5", ENERGETICO: "--s3", OUTROS: "--baseline" };
 
 function verticalGradient(colorTop, colorBottom) {
   return (context) => {

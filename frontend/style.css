@@ -205,9 +205,13 @@ section h2::before {
 
 table { width: 100%; border-collapse: collapse; font-size: 16px; }
 th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--gridline); font-variant-numeric: tabular-nums; }
-th { color: var(--text-muted); font-weight: 700; font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.05em; }
+th {
+  color: var(--text-muted); font-weight: 700; font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.05em;
+  position: sticky; top: 0; background: var(--bg-2); z-index: 1;
+}
 tbody tr:hover td { background: rgba(255,255,255,0.02); }
-.table-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+.table-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; }
+.table-scroll::-webkit-scrollbar { display: none; }
 
 #status { font-size: 14px; color: var(--text-muted); }
 
