@@ -3,3 +3,4 @@ pandas==3.0.3
 oracledb==4.0.2
 python-dotenv==1.2.2
 gunicorn==23.0.0
+waitress==3.0.2
